@@ -1,4 +1,4 @@
-name: UF896 RAM-only diagnostic
+name: UF896 RAM-only V2 (r10)
 on:
   push:
     branches: [uf896-ram-test]
@@ -16,8 +16,8 @@ jobs:
       - name: Download pinned upstream kernel image
         run: |
           set -eu
-          curl --fail --location --retry 3 'https://github.com/akbar-npj/msm8916-openwrt/releases/download/v25.12.6-r9/msm8916-openwrt-msm89xx-msm8916-generic-uf896-squashfs-boot.img' -o stock-openwrt-boot.img
-          echo '32ca0573e42091b41915f5c3d3a6282adfe845fc0cac6aa2c5455d537ce2112b  stock-openwrt-boot.img' | sha256sum -c -
+          curl --fail --location --retry 3 'https://github.com/akbar-npj/msm8916-openwrt/releases/download/v25.12.6-r10/msm8916-openwrt-msm89xx-msm8916-generic-uf896-squashfs-boot.img' -o stock-openwrt-boot.img
+          echo 'e83fe0950301e34bb91708f3d5bd393bb30e61062dec63801c76636865752213  stock-openwrt-boot.img' | sha256sum -c -
       - name: Create minimal diagnostic initramfs
         run: |
           set -eu
@@ -46,19 +46,25 @@ jobs:
           echo 0x0104 > "$G/idProduct"
           echo 0x0200 > "$G/bcdUSB"
           $BB mkdir -p "$G/strings/0x409"
-          echo UF896-RAM-TEST > "$G/strings/0x409/product"
+          echo UF896-RAM-V2 > "$G/strings/0x409/product"
           echo OpenWrt > "$G/strings/0x409/manufacturer"
           echo ramtest > "$G/strings/0x409/serialnumber"
           $BB mkdir -p "$G/configs/c.1/strings/0x409"
           echo 'Serial diagnostics only' > "$G/configs/c.1/strings/0x409/configuration"
           $BB mkdir -p "$G/functions/acm.GS0"
           $BB ln -s "$G/functions/acm.GS0" "$G/configs/c.1/acm.GS0"
-          for u in /sys/class/udc/*; do
-            [ -e "$u" ] || continue
-            echo "$($BB basename "$u")" > "$G/UDC"
-            break
-          done
+          echo 0x02 > "$G/bDeviceClass"
+          echo 0x00 > "$G/bDeviceSubClass"
+          echo 0x00 > "$G/bDeviceProtocol"
+          echo 0x80 > "$G/configs/c.1/bmAttributes"
+          echo 250 > "$G/configs/c.1/MaxPower"
           while true; do
+            if [ -z "$($BB cat "$G/UDC" 2>/dev/null)" ]; then
+              for u in /sys/class/udc/*; do
+                [ -e "$u" ] || continue
+                echo "$($BB basename "$u")" > "$G/UDC" && break
+              done
+            fi
             if [ ! -c /dev/ttyGS0 ] && [ -r /sys/class/tty/ttyGS0/dev ]; then
               v=$($BB cat /sys/class/tty/ttyGS0/dev)
               major=$($BB echo "$v" | $BB cut -d: -f1)
@@ -67,7 +73,7 @@ jobs:
             fi
             if [ -c /dev/ttyGS0 ]; then
               (
-                echo '=== UF896 RAM TEST ==='
+                echo '=== UF896 RAM V2 ==='
                 $BB uname -a
                 $BB cat /proc/meminfo | $BB head -n 3
                 $BB cat /proc/partitions
@@ -113,22 +119,22 @@ jobs:
           assert len(out) < 16*1024*1024
           assert out[page:page+ks] == k
           assert out[page+len(pad(k)):page+len(pad(k))+len(r)] == r
-          pathlib.Path('output/uf896-ram-test.img').write_bytes(out)
+          pathlib.Path('output/uf896-ram-test-v2.img').write_bytes(out)
           print(f'Android v0, page={page}, kernel={ks}, ramdisk={len(r)}, image={len(out)}')
           print(f'Addresses: kernel={ka:#x}, ramdisk={ra:#x}, tags={tags:#x}')
           PY
-          (cd output && sha256sum uf896-ram-test.img > SHA256SUMS.txt)
+          (cd output && sha256sum uf896-ram-test-v2.img | tee SHA256SUMS.txt)
           cat > output/LEIA-ME.txt <<'EOF'
           EXPERIMENTAL: UF896 candidate, not hardware validated.
-          Repack of upstream v25.12.6-r9 kernel + minimal RAM diagnostics.
+          Repack of upstream v25.12.6-r10 kernel + minimal RAM diagnostics.
           No Wi-Fi, LTE, SSH, LuCI, interactive shell or flash functions.
-          The original bootloader may not support the upstream ARM64 kernel.
+          Requires the previously tested temporary lk2nd path. r10 is an upstream prerelease; hardware compatibility is not established.
           Do not flash, erase, repartition or replace the bootloader.
           Review compatibility and original boot header before any boot attempt.
           EOF
       - uses: actions/upload-artifact@v4
         with:
-          name: uf896-ram-test
+          name: uf896-ram-test-v2
           path: output/
           if-no-files-found: error
           retention-days: 14
